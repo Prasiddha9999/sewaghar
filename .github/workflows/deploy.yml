@@ -1,0 +1,43 @@
+name: Deploy to Nest Nepal
+
+on:
+  push:
+    branches: [production]
+  workflow_dispatch:
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+    env:
+      CPANEL_HOST: ${{ secrets.CPANEL_HOST }}
+      CPANEL_USER: ${{ secrets.CPANEL_USER }}
+      CPANEL_TOKEN: ${{ secrets.CPANEL_TOKEN }}
+      REPO_ROOT: /home/${{ secrets.CPANEL_USER }}/repositories/${{ github.event.repository.name }}
+    steps:
+      - name: Pull production into cPanel and deploy
+        run: |
+          set -euo pipefail
+          api() {
+            curl -sS --fail-with-body -G \
+              -H "Authorization: cpanel ${CPANEL_USER}:${CPANEL_TOKEN}" \
+              "https://${CPANEL_HOST}:2083/execute/$1" "${@:2}"
+          }
+          check() { echo "$1" | jq -e '.status == 1' >/dev/null || { echo "$1"; exit 1; }; }
+          out=$(api VersionControl/update --data-urlencode "repository_root=${REPO_ROOT}" --data-urlencode "branch=production"); check "$out"
+          out=$(api VersionControlDeployment/create --data-urlencode "repository_root=${REPO_ROOT}"); check "$out"
+          id=$(echo "$out" | jq -r '.data.deploy_id'); echo "Deploy id: $id"
+          for i in $(seq 1 60); do
+            sleep 5
+            row=$(api VersionControlDeployment/retrieve | jq -c --arg id "$id" '.data[] | select((.deploy_id|tostring) == $id)')
+            if echo "$row" | jq -e '.timestamps.succeeded' >/dev/null 2>&1; then echo "Deployed ✅"; exit 0; fi
+            if echo "$row" | jq -e '.timestamps.failed // .timestamps.canceled' >/dev/null 2>&1; then
+              echo "Deployment failed ❌ — log: $(echo "$row" | jq -r '.log_path // "cPanel → Git Version Control → Manage → Pull or Deploy"')"; exit 1
+            fi
+          done
+          echo "Deployment did not finish in 5 minutes — check cPanel → Git Version Control → Manage → Pull or Deploy"; exit 1

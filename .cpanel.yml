@@ -1,0 +1,9 @@
+---
+deployment:
+  tasks:
+    - export LIVE=/home/regmipra/sewaghar.regmicode.com/sewaghar
+    - export VENV=/home/regmipra/virtualenv/sewaghar.regmicode.com/sewaghar/3.11/bin/activate
+    - git archive --format=tar HEAD | tar -x -C $LIVE --exclude=.github --exclude=.cpanel.yml
+    - cd $LIVE && . $VENV && pip install -q -r requirements.txt && python manage.py migrate --noinput && python manage.py collectstatic --noinput
+    - mkdir -p $LIVE/tmp && touch $LIVE/tmp/restart.txt
+    - cloudlinux-selector restart --json --interpreter python --app-root sewaghar.regmicode.com/sewaghar || true
